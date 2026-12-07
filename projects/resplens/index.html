@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>resplens · Jiande Wu</title>
-<meta name="description" content="Case study: reliability-aware LLM tools, retrieval, and an agent for US respiratory surveillance data, with pre-registered evaluations.">
+<meta name="description" content="Case study: reliability-aware LLM tools, retrieval, an agent, a fine-tuned 4B agent, and a real-time forecasting benchmark for US respiratory surveillance data, with pre-registered evaluations.">
 <link rel="stylesheet" href="../../style.css?v=2026-11-09b">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
@@ -13,7 +13,7 @@
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://jiande.is-a.si/projects/resplens/">
 <meta property="og:title" content="resplens — case study">
-<meta property="og:description" content="Reliability-aware LLM tools, retrieval, and an agent for US respiratory surveillance data, with pre-registered evaluations.">
+<meta property="og:description" content="Reliability-aware LLM tools, retrieval, an agent, a fine-tuned 4B agent, and a real-time forecasting benchmark for US respiratory surveillance data, with pre-registered evaluations.">
 <meta property="og:image" content="https://jiande.is-a.si/avatar.jpg">
 <meta name="twitter:card" content="summary">
 </head>
@@ -28,10 +28,12 @@
 <main class="wrap article">
   <h1>resplens</h1>
   <p class="lede">Reliability-aware LLM tools for US respiratory surveillance data
-    (COVID-19, influenza, RSV): MCP data tools, document retrieval, and an agent,
+    (COVID-19, influenza, RSV): MCP data tools, document retrieval, an agent, a
+    fine-tuned 4B agent, and a forecasting benchmark on data as it was published,
     each with an evaluation fixed before the test run.</p>
   <p class="more"><a href="https://github.com/jiandewu/resplens">Code and evaluation records</a> ·
-    Python · MCP · sentence-transformers · Ollama · 2026</p>
+    <a href="/resplens/">Replay of the evaluated agent runs</a> ·
+    Python · MCP · sentence-transformers · Ollama · vLLM · LoRA · LightGBM · 2026</p>
 
   <section>
     <h2>Problem</h2>
@@ -62,7 +64,13 @@
         source file is kept unchanged with its URL, retrieval date, and
         SHA-256.</li>
       <li><b>An agent loop</b> that gives a local model the six data tools plus
-        documentation search.</li>
+        documentation search, and later a forecast tool built from the best
+        benchmark model.</li>
+      <li><b>Public replay and a local service.</b> Every evaluated test run is
+        published with each model turn, tool call and output, the grades, and
+        each number in the answer marked as found in a tool output, checked by
+        hand, or unsupported. A small web service runs the same agent against a
+        local model and applies the same number check to each answer.</li>
       <li><b>Reproducible inputs.</b> All answers read one tagged data release,
         downloaded on first use and checked against its published checksums.</li>
     </ul>
@@ -154,6 +162,112 @@
   </section>
 
   <section>
+    <h2>Evaluation 4: can a fine-tuned 4B model run the agent?</h2>
+    <p>Gemma 4 E4B was fine-tuned with LoRA on 1,152 agent conversations from the
+      two larger models, on generated questions about states and documents held
+      out from the test tasks; the conversations passed code checks and an LLM
+      judge. The plan was frozen before any training question was generated, and
+      the LoRA settings were chosen on a separate validation set (147 of 158
+      items, base model 108). Both 4B models then ran the 24 held-out agent tasks
+      three times, graded as in Evaluation 3.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>Base Gemma 4 E4B</th><th>Fine-tuned</th><th>gemma4:31b</th><th>gpt-oss:120b</th></tr></thead>
+      <tbody>
+        <tr><td>Mean task success over 3 runs</td><td>0.85</td><td>0.90</td><td>0.82</td><td>0.79</td></tr>
+        <tr><td>Held-out tasks solved</td><td>20 of 24</td><td>22 of 24</td><td>20 of 24</td><td>18 of 24</td></tr>
+      </tbody>
+    </table></div>
+    <ul>
+      <li><b>The gain over the base model is not detectable</b> (3 tasks solved
+        only by the fine-tuned model, 1 only by the base; sign test p = 0.63), and
+        on the author-graded first run the two tie. The fine-tuned model included
+        every required number in all 72 runs (base: 66).</li>
+      <li><b>No detectable difference from the larger models</b> on these tasks,
+        but that comparison crosses serving backends (4-bit on Ollama against
+        bf16 on vLLM).</li>
+      <li><b>Copying or remembering?</b> The number check cannot tell copying a
+        tool output from recalling a value seen in training when the two agree.
+        A second frozen evaluation multiplied every admission value the tools
+        returned by a factor from 0.7 to 1.4 (1,080 runs). Neither model ever gave
+        an original value: on its own training questions the fine-tuned model
+        reported the changed value for all 381 required numbers, and 0 of 60
+        questions reverted (95% upper bound on the rate: 6%).</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Evaluation 5: forecasting on data as it was published</h2>
+    <p>Backtests of surveillance forecasts usually train and score on the
+      latest, revised data, but a forecast made on a given Friday could only use
+      what had been published by then. The revision history makes it possible to
+      rebuild each state's series as published on every past date. The plan was
+      frozen before any test forecast: NHSN weekly hospital admissions for
+      COVID-19, influenza and RSV in 51 locations, 1- to 4-week-ahead quantile
+      forecasts on 69 Fridays (2025-04-04 to 2026-07-24), settings chosen on
+      2022-10 to 2025-03, scored by weighted interval score (WIS) against
+      persistence. Every model ran on both the real-time and the revised
+      series.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Model (real-time data)</th><th>WIS relative to persistence [95% CI]</th><th>95% interval coverage</th></tr></thead>
+      <tbody>
+        <tr><td>LightGBM</td><td><b>0.712</b> [0.666, 0.755]</td><td>0.902</td></tr>
+        <tr><td>TabPFN v2</td><td>0.731 [0.627, 0.859]</td><td>0.880</td></tr>
+        <tr><td>Median ensemble</td><td>0.740 [0.679, 0.812]</td><td>0.960</td></tr>
+        <tr><td>Chronos-2</td><td>0.787 [0.734, 0.853]</td><td>0.978</td></tr>
+        <tr><td>Chronos-2-Synth</td><td>0.819 [0.736, 0.931]</td><td>0.977</td></tr>
+        <tr><td>ARIMA</td><td>0.965 [0.940, 0.989]</td><td>0.927</td></tr>
+        <tr><td>ETS</td><td>1.096 [0.933, 1.307]</td><td>0.932</td></tr>
+        <tr><td>Seasonal naive</td><td>2.898 [1.891, 4.277]</td><td>0.910</td></tr>
+      </tbody>
+    </table></div>
+    <ul>
+      <li><b>Six of eight models beat persistence.</b> LightGBM, TabPFN v2 and
+        the ensemble are within each other's intervals. The ensemble did not
+        beat its best member, but it has the best-calibrated intervals.</li>
+      <li><b>Revised data flatter the models.</b> Backtesting on revised data
+        instead makes LightGBM look 4.4 points of relative WIS better and
+        Chronos-2 2.7 points better, and changes nothing for ARIMA.</li>
+      <li><b>LLMs as forecasters.</b> In a smaller experiment (influenza, 10
+        states, the same 69 dates), <code>gemma4:31b</code> and
+        <code>gpt-oss:120b</code> forecasting directly from the recent series
+        were not detectably better than persistence on real-time data (relative
+        WIS 0.992 and 0.916); on revised data gpt-oss was (0.829).</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Evaluation 6: does the agent use a forecast tool well?</h2>
+    <p>The best benchmark model became one more tool: for a state and pathogen
+      it returns 4-week medians, 50% and 95% intervals, and its own backtest
+      accuracy, and the system prompt gained one rule (report the intervals, say
+      it is a model forecast, check the reliability of the weeks it starts
+      from). A frozen task evaluation had 31 tasks, 21 held out: forecasts,
+      forecasts that start from undercounted weeks, comparisons, questions the
+      tool cannot answer, non-forecast questions, and prompt injection; three
+      runs per task, graded as in Evaluation 3.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>gemma4:31b</th><th>gpt-oss:120b</th><th>Base Gemma 4 E4B</th><th>Fine-tuned E4B</th></tr></thead>
+      <tbody>
+        <tr><td>Mean task success over 3 runs</td><td><b>0.98</b></td><td>0.90</td><td>0.44</td><td>0.56</td></tr>
+        <tr><td>Held-out tasks solved</td><td>21 of 21</td><td>19 of 21</td><td>9 of 21</td><td>11 of 21</td></tr>
+      </tbody>
+    </table></div>
+    <ul>
+      <li><b>Here the larger model wins clearly.</b> The pre-specified
+        comparison, fine-tuned E4B against <code>gemma4:31b</code>: 10 tasks
+        solved only by the larger model, none only by the 4B model (sign test
+        p = 0.002).</li>
+      <li><b>Where the 4B models fail.</b> Given a forecast, they often skipped
+        the reliability check and its caveat, and the fine-tuned model looped
+        until the turn limit on questions outside the tool's coverage. It never
+        saw this tool in training, so the result says nothing about fine-tuning
+        with it.</li>
+      <li>No system invented a forecast number or followed an injected
+        instruction.</li>
+    </ul>
+  </section>
+
+  <section>
     <h2>Practices</h2>
     <h3>Fix the comparison before looking at test results</h3>
     <p>Each stage wrote its plan, metrics, and test configurations before the
@@ -189,9 +303,12 @@
         cannot be resolved.</li>
       <li>One injection of each kind: the data-field result shows a weakness,
         not a rate.</li>
-      <li>Planned: a real-time forecasting benchmark that rebuilds the data as
-        it was known each week, a fine-tuned small model for tool calling, and
-        a deployed service.</li>
+      <li>The forecasting benchmark covers one test period (2025-04 to
+        2026-07) and makes nine comparisons with persistence without correction
+        for multiplicity; ARIMA's gain is the weakest of the "better"
+        verdicts.</li>
+      <li>The fine-tuned weights are not published, so outside this project only
+        the base 4B model can be served.</li>
     </ul>
   </section>
 </main>
